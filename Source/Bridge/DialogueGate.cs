@@ -15,9 +15,9 @@ namespace RimMind.Bridge.RimChat.Bridge
 
             return triggerType switch
             {
-                DialogueTriggerKinds.Chitchat => settings.enableChitchatGate,
-                DialogueTriggerKinds.Auto => settings.enableAutoGate,
-                DialogueTriggerKinds.PlayerInput => ShouldSkipPlayerInput(settings),
+                DialogueTriggerKinds.Chitchat => settings.ShouldGateChitchat,
+                DialogueTriggerKinds.Auto => settings.ShouldGateAutoDialogue,
+                DialogueTriggerKinds.PlayerInput => settings.ShouldGatePlayerDialogue,
                 _ => false
             };
         }
@@ -25,12 +25,7 @@ namespace RimMind.Bridge.RimChat.Bridge
         public static bool ShouldSkipFloatMenuOption()
         {
             if (!RimChatDetector.IsRimChatActive) return false;
-            return ShouldSkipPlayerInput(BridgeRimChatSettings.Get());
+            return BridgeRimChatSettings.Get().ShouldGatePlayerDialogue;
         }
-
-        private static bool ShouldSkipPlayerInput(BridgeRimChatSettings settings)
-            => settings.enablePlayerInputGate
-                && settings.skipPlayerDialogue
-                && !settings.forceRimMindPlayerDialogue;
     }
 }

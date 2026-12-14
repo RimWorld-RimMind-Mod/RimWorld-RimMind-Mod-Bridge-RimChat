@@ -62,32 +62,15 @@ namespace RimMind.Bridge.RimChat.Settings
             SettingsUIDrawer.DrawSectionHeader(
                 listing,
                 RimMindAPI.Text.TrOr("RimMind.BridgeRimChat.Settings.Section.DialogueGate", "Dialogue Gate"));
+            bool gatePlayerDialogue = s.ShouldGatePlayerDialogue;
             listing.CheckboxLabeled(
                 RimMindAPI.Text.TrOr("RimMind.BridgeRimChat.Settings.EnablePlayerInputGate", "Gate player dialogue"),
-                ref s.enablePlayerInputGate,
+                ref gatePlayerDialogue,
                 RimMindAPI.Text.TrOr(
                     "RimMind.BridgeRimChat.Settings.EnablePlayerInputGate.Desc",
                     "When RimChat is present, skip RimMind-Dialogue's player dialogue entry to avoid duplicate chat interfaces"));
-            if (s.enablePlayerInputGate)
-            {
-                listing.CheckboxLabeled(
-                    "  " + RimMindAPI.Text.TrOr("RimMind.BridgeRimChat.Settings.SkipPlayerDialogue", "Skip player dialogue"),
-                    ref s.skipPlayerDialogue,
-                    RimMindAPI.Text.TrOr(
-                        "RimMind.BridgeRimChat.Settings.SkipPlayerDialogue.Desc",
-                        "When RimChat is present, skip RimMind's player dialogue triggers and remove the \"Chat with X\" float menu option"));
-                if (s.skipPlayerDialogue)
-                {
-                    listing.CheckboxLabeled(
-                        "    " + RimMindAPI.Text.TrOr(
-                            "RimMind.BridgeRimChat.Settings.ForceRimMindPlayerDialogue",
-                            "Keep RimMind player dialogue"),
-                        ref s.forceRimMindPlayerDialogue,
-                        RimMindAPI.Text.TrOr(
-                            "RimMind.BridgeRimChat.Settings.ForceRimMindPlayerDialogue.Desc",
-                            "Keep RimMind's player dialogue triggers and float menu option even when skipping, allowing both chat systems to coexist"));
-                }
-            }
+            if (gatePlayerDialogue != s.ShouldGatePlayerDialogue)
+                s.SetPlayerDialogueGated(gatePlayerDialogue);
             listing.CheckboxLabeled(
                 RimMindAPI.Text.TrOr("RimMind.BridgeRimChat.Settings.EnableChitchatGate", "Gate chitchat triggers"),
                 ref s.enableChitchatGate,

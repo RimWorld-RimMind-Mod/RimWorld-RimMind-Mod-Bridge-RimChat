@@ -150,6 +150,7 @@ namespace RimMind.Presentation.Api
     using RimMind.Application.Common.Interfaces.Extension;
     using RimMind.Application.Common.Interfaces.Tools;
     using RimMind.Application.Features.Bridges;
+    using RimMind.Application.Features.Context;
     using RimMind.Application.Features.Tools;
     using RimMind.Domain.ValueObjects;
 
@@ -276,6 +277,7 @@ namespace RimMind.Presentation.Api
         public static class Context
         {
             public static IContextKeyRegistry ContextKeys => StubContextKeyRegistry.Instance;
+            public static RelevanceTableImpl RelevanceTable { get; } = new RelevanceTableImpl();
         }
 
         private sealed class StubContextKeyRegistry : IContextKeyRegistry

@@ -5,12 +5,12 @@ namespace RimMind.Bridge.RimChat
     internal sealed class RimChatIncidentExecutedListener : IIncidentExecutedListener
     {
         public string Id => "rimchat_bridge_incident";
-        public string OwnerModId => "RimMindBridgeRimChat";
+        public string OwnerModId => Bridge.RimChatBridgeCoordinator.OwnerModId;
         public void OnIncidentExecuted()
         {
             if (!Detection.RimChatDetector.IsRimChatActive) return;
             var settings = Settings.BridgeRimChatSettings.Get();
-            if (!settings.enableActionGate || !settings.skipTriggerIncident) return;
+            if (!settings.ShouldGateStorytellerIncidents) return;
             Cooldown.SharedIncidentCooldown.RecordIncident();
         }
     }

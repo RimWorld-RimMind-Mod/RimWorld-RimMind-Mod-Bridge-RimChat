@@ -33,6 +33,19 @@ namespace RimMind.Bridge.RimChat.Tests.Contracts
                     Assert.True(settings.pullDiplomacyHistory);
                     Assert.False(settings.pullRpgHistory);
                     Assert.Equal(60000, settings.incidentCooldownTicks);
+                    Assert.True(settings.ShouldGatePlayerDialogue);
+
+                    settings.SetPlayerDialogueGated(false);
+                    Assert.False(settings.ShouldGatePlayerDialogue);
+                    Assert.False(settings.enablePlayerInputGate);
+                    Assert.False(settings.skipPlayerDialogue);
+                    Assert.True(settings.forceRimMindPlayerDialogue);
+
+                    settings.SetPlayerDialogueGated(true);
+                    Assert.True(settings.ShouldGatePlayerDialogue);
+                    Assert.True(settings.enablePlayerInputGate);
+                    Assert.True(settings.skipPlayerDialogue);
+                    Assert.False(settings.forceRimMindPlayerDialogue);
                 }),
                 ("absent RimChat leaves every gate available", () =>
                 {

@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Threading;
 using RimMind.Application.Common.Interfaces.Context;
 using RimMind.Application.Common.Interfaces.Extension;
+using RimMind.Application.Common.Models.Context;
 using RimMind.Bridge.RimChat.Bridge;
 using RimMind.Bridge.RimChat.Detection;
 using RimMind.Bridge.RimChat.Settings;
@@ -57,6 +58,14 @@ namespace RimMind.Bridge.RimChat.Tests.Contracts
                             Assert.Equal("rimchat_rpg_history", meta.Key);
                             Assert.Equal("RimMindBridgeRimChat", meta.OwnerMod);
                         });
+
+                    // Explicit scenario relevance prevents chat logs from bleeding at default 0.5f into unrelated scenarios
+                    Assert.Equal(0.75f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.AdvisorDecision, ContextPullBridge.DiplomacyHistoryKey), 2);
+                    Assert.Equal(0.10f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.Memory, ContextPullBridge.DiplomacyHistoryKey), 2);
+                    Assert.Equal(0.15f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.Personality, ContextPullBridge.DiplomacyHistoryKey), 2);
+                    Assert.Equal(0.85f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.Dialogue, ContextPullBridge.RpgHistoryKey), 2);
+                    Assert.Equal(0.05f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.Storyteller, ContextPullBridge.RpgHistoryKey), 2);
+                    Assert.Equal(0.10f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.Memory, ContextPullBridge.RpgHistoryKey), 2);
                 }),
                 ("individual history switches register only their boundary", () =>
                 {
@@ -86,6 +95,7 @@ namespace RimMind.Bridge.RimChat.Tests.Contracts
 
                     Assert.False(bridge.IsRegistered);
                     Assert.Empty(RimMindAPI.Context.ContextKeys.GetAll());
+                    Assert.Equal(0.5f, RimMindAPI.Context.RelevanceTable.GetRelevance(ScenarioIds.Storyteller, ContextPullBridge.RpgHistoryKey), 2);
                 }),
                 ("RimChatBridgeCoordinator manages gates, incident listener, and context pull symmetrically", () =>
                 {
@@ -204,6 +214,55 @@ namespace RimMind.Bridge.RimChat.Tests.Contracts
                     Assert.DoesNotContain("discarded", projected);
                     Assert.Contains("[Player] four", projected);
                     Assert.Contains("...", projected);
+                }),
+                ("hardened reflection contract supports property-based RPG schema and circuit-breaks on mismatch", () =>
+                {
+                    BridgeRimChatSettings settings = ResetContext(active: true);
+                    settings.pullDiplomacyHistory = false;
+                    settings.pullRpgHistory = true;
+                    ResetPawnSources();
+                    var pawn = new Verse.Pawn { thingIDNumber = 77 };
+                    Verse.Find.Maps.Add(MapWith(pawn));
+
+                    RpgArchiveManagerPropertyProbe.Instance.ArchiveCache.Clear();
+                    RpgArchiveManagerPropertyProbe.Instance.ArchiveCache[77] = new RpgArchivePropertyProbe
+                    {
+                        PawnLoadId = 77,
+                        Sessions = new ArrayList
+                        {
+                            new RpgSessionPropertyProbe
+                            {
+                                Turns = new ArrayList
+                                {
+                                    new RpgTurnPropertyProbe { IsPlayer = true, SpeakerName = "P", Text = "How are you?" },
+                                    new RpgTurnPropertyProbe { IsPlayer = false, SpeakerName = "Alice", Text = "Holding the perimeter." }
+                                }
+                            }
+                        }
+                    };
+                    RimChatApiShim.ConfigureTypesForTesting(
+                        diplomacyManagerType: null,
+                        rpgArchiveManagerType: typeof(RpgArchiveManagerPropertyProbe));
+
+                    var bridge = new ContextPullBridge();
+                    bridge.Register();
+                    var meta = Assert.Single(RimMindAPI.Context.ContextKeys.GetAll());
+                    var def = Assert.IsType<ContextProviderDef>(meta.Def);
+
+                    string? text = def.Provider(
+                        new ProviderContext(ScenarioIds.Dialogue, "trace") { PawnId = 77 },
+                        CancellationToken.None).GetAwaiter().GetResult();
+
+                    Assert.NotNull(text);
+                    Assert.Contains("[RimChat RPG History]", text!);
+                    Assert.Contains("[Player] How are you?", text);
+                    Assert.Contains("[Alice] Holding the perimeter.", text);
+
+                    // Schema mismatch disables RPG pull cleanly without throwing
+                    RpgArchiveManagerPropertyProbe.Instance.ArchiveCache[77] = new object();
+                    Assert.Null(def.Provider(
+                        new ProviderContext(ScenarioIds.Dialogue, "trace") { PawnId = 77 },
+                        CancellationToken.None).GetAwaiter().GetResult());
                 }));
         }
 
@@ -305,6 +364,7 @@ namespace RimMind.Bridge.RimChat.Tests.Contracts
             BridgeRimChatSettings.ResetForTesting();
             RimMind.Presentation.Api.RimMindAPI.ResetCounts();
             RimMind.Presentation.Api.RimMindAPI.Context.ContextKeys.Clear();
+            RimMind.Presentation.Api.RimMindAPI.Context.RelevanceTable.Clear();
             return BridgeRimChatSettings.Get();
         }
 
@@ -361,6 +421,30 @@ namespace RimMind.Bridge.RimChat.Tests.Contracts
             public string sender = string.Empty;
             public string message = string.Empty;
             public bool isPlayer;
+        }
+
+        private sealed class RpgArchiveManagerPropertyProbe
+        {
+            public static RpgArchiveManagerPropertyProbe Instance { get; } = new RpgArchiveManagerPropertyProbe();
+            public Hashtable ArchiveCache { get; } = new Hashtable();
+        }
+
+        private sealed class RpgArchivePropertyProbe
+        {
+            public int PawnLoadId { get; set; }
+            public IList Sessions { get; set; } = new ArrayList();
+        }
+
+        private sealed class RpgSessionPropertyProbe
+        {
+            public IList Turns { get; set; } = new ArrayList();
+        }
+
+        private sealed class RpgTurnPropertyProbe
+        {
+            public bool IsPlayer { get; set; }
+            public string SpeakerName { get; set; } = string.Empty;
+            public string Text { get; set; } = string.Empty;
         }
     }
 }

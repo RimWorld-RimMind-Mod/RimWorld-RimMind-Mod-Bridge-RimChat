@@ -1,9 +1,10 @@
 using System;
 using System.Collections;
-using System.Reflection;
+using System.Collections.Generic;
 using System.Text;
 using RimMind.Application.Common.Interfaces.Context;
 using RimMind.Application.Common.Interfaces.Extension;
+using RimMind.Application.Common.Models.Context;
 using RimMind.Bridge.RimChat.Detection;
 using RimMind.Bridge.RimChat.Settings;
 using RimMind.Domain.ValueObjects;
@@ -14,12 +15,40 @@ namespace RimMind.Bridge.RimChat.Bridge
 {
     public sealed class ContextPullBridge : IBridgeModule
     {
-        private const string ModId = "RimMindBridgeRimChat";
+        public const string DiplomacyHistoryKey = "rimchat_diplomacy";
+        public const string RpgHistoryKey = "rimchat_rpg_history";
+
+        internal static readonly IReadOnlyDictionary<string, float> DiplomacyRelevanceWeights =
+            new Dictionary<string, float>(StringComparer.Ordinal)
+            {
+                [ScenarioIds.AdvisorDecision] = 0.75f,
+                [ScenarioIds.CrisisDialogue] = 0.70f,
+                [ScenarioIds.Storyteller] = 0.70f,
+                [ScenarioIds.Dialogue] = 0.65f,
+                [ScenarioIds.Decision] = 0.60f,
+                [ScenarioIds.AgentDecision] = 0.60f,
+                [ScenarioIds.Personality] = 0.15f,
+                [ScenarioIds.Memory] = 0.10f
+            };
+
+        internal static readonly IReadOnlyDictionary<string, float> RpgRelevanceWeights =
+            new Dictionary<string, float>(StringComparer.Ordinal)
+            {
+                [ScenarioIds.Dialogue] = 0.85f,
+                [ScenarioIds.CrisisDialogue] = 0.80f,
+                [ScenarioIds.Personality] = 0.55f,
+                [ScenarioIds.AdvisorDecision] = 0.35f,
+                [ScenarioIds.Decision] = 0.30f,
+                [ScenarioIds.AgentDecision] = 0.30f,
+                [ScenarioIds.Memory] = 0.10f,
+                [ScenarioIds.Storyteller] = 0.05f
+            };
+
         private volatile bool _diplomacyDisabled;
         private volatile bool _rpgDisabled;
 
         public string Id => "context_pull";
-        public string OwnerModId => ModId;
+        public string OwnerModId => RimChatBridgeCoordinator.OwnerModId;
         public bool IsRegistered { get; private set; }
 
         public void Register()
@@ -33,10 +62,10 @@ namespace RimMind.Bridge.RimChat.Bridge
             var settings = BridgeRimChatSettings.Get();
             if (!settings.enableContextPull) return;
 
-            if (settings.pullDiplomacyHistory)
+            if (settings.ShouldPullDiplomacy)
                 RegisterDiplomacyProvider();
 
-            if (settings.pullRpgHistory)
+            if (settings.ShouldPullRpg)
                 RegisterRpgProvider();
 
             IsRegistered = true;
@@ -45,7 +74,7 @@ namespace RimMind.Bridge.RimChat.Bridge
         private void RegisterDiplomacyProvider()
         {
             RimMindAPI.Context.ContextKeys.Register(new ContextProviderDef(
-                "rimchat_diplomacy", ContextLayer.L2_Environment, 0.4f,
+                DiplomacyHistoryKey, ContextLayer.L2_Environment, 0.4f,
                 async (ctx, ct) =>
                 {
                     if (_diplomacyDisabled) return null;
@@ -53,7 +82,10 @@ namespace RimMind.Bridge.RimChat.Bridge
                         () => BuildDiplomacyContext(),
                         null,
                         ct: ct).ConfigureAwait(false);
-                }, ModId, stalenessTicks: 1500)); // RimChat state changes are external (no bus event): staleness only
+                }, OwnerModId, stalenessTicks: 1500)); // RimChat state changes are external (no bus event): staleness only
+
+            foreach (var kvp in DiplomacyRelevanceWeights)
+                RimMindAPI.Context.RelevanceTable.Register(kvp.Key, DiplomacyHistoryKey, kvp.Value);
         }
 
         private string? BuildDiplomacyContext()
@@ -65,10 +97,12 @@ namespace RimMind.Bridge.RimChat.Bridge
                 var manager = RimChatApiShim.TryGetManagerInstance(RimChatApiShim.DiplomacyManagerType);
                 if (manager == null) return null;
 
-                var sessions = RimChatApiShim.GetInstanceFieldValue(
-                    manager,
-                    "dialogueSessions",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) as IList;
+                var sessions = RimChatReflectionContract.ReadDiplomacySessions(manager, out bool managerMismatch);
+                if (managerMismatch)
+                {
+                    _diplomacyDisabled = true;
+                    return null;
+                }
                 if (sessions == null || sessions.Count == 0) return null;
 
                 var sb = new StringBuilder();
@@ -81,20 +115,19 @@ namespace RimMind.Bridge.RimChat.Bridge
                     var session = sessions[si];
                     if (session == null) continue;
 
-                    var sessionType = session.GetType();
-                    var factionField = RimChatApiShim.GetCachedField(sessionType, "faction",
-                        BindingFlags.Public | BindingFlags.Instance);
-                    var messagesField = RimChatApiShim.GetCachedField(sessionType, "messages",
-                        BindingFlags.Public | BindingFlags.Instance);
-
-                    if (factionField == null || messagesField == null)
+                    var sessionBinding = RimChatReflectionContract.GetDiplomacySessionBinding(session.GetType());
+                    if (!sessionBinding.IsValid)
                     {
+                        RimChatReflectionContract.WarnContractMismatch(
+                            "contract:diplomacy_session",
+                            session.GetType(),
+                            "'faction' and 'messages'");
                         _diplomacyDisabled = true;
                         return null;
                     }
 
-                    var faction = factionField.GetValue(session);
-                    var messages = messagesField.GetValue(session) as IList;
+                    var faction = sessionBinding.ReadFaction(session);
+                    var messages = sessionBinding.ReadMessages(session);
                     if (faction == null || messages == null) continue;
 
                     string factionName = faction.ToString() ?? "?";
@@ -107,26 +140,21 @@ namespace RimMind.Bridge.RimChat.Bridge
                         if (msgCount >= 4) break;
                         var msg = messages[i];
                         if (msg == null) continue;
-                        var msgType = msg.GetType();
-                        var senderField = RimChatApiShim.GetCachedField(msgType, "sender",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        var messageField = RimChatApiShim.GetCachedField(msgType, "message",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        var isPlayerField = RimChatApiShim.GetCachedField(msgType, "isPlayer",
-                            BindingFlags.Public | BindingFlags.Instance);
 
-                        if (senderField == null || messageField == null)
+                        var msgBinding = RimChatReflectionContract.GetDiplomacyMessageBinding(msg.GetType());
+                        if (!msgBinding.IsValid)
                         {
+                            RimChatReflectionContract.WarnContractMismatch(
+                                "contract:diplomacy_message",
+                                msg.GetType(),
+                                "'sender' and 'message'");
                             _diplomacyDisabled = true;
                             return null;
                         }
 
-                        string sender = senderField.GetValue(msg)?.ToString() ?? "?";
-                        string content = messageField.GetValue(msg)?.ToString() ?? "";
-                        bool isPlayer = isPlayerField?.GetValue(msg) is bool playerMessage && playerMessage;
-
+                        string content = msgBinding.ReadMessage(msg);
                         if (string.IsNullOrEmpty(content)) continue;
-                        string label = isPlayer ? "Player" : sender;
+                        string label = msgBinding.ReadIsPlayer(msg) ? "Player" : msgBinding.ReadSender(msg);
                         sb.AppendLine($"- [{label}] {Truncate(content, 120)}");
                         msgCount++;
                     }
@@ -144,7 +172,7 @@ namespace RimMind.Bridge.RimChat.Bridge
         private void RegisterRpgProvider()
         {
             RimMindAPI.Context.ContextKeys.Register(new ContextProviderDef(
-                "rimchat_rpg_history", ContextLayer.L4_History, 0.5f,
+                RpgHistoryKey, ContextLayer.L4_History, 0.5f,
                 async (ctx, ct) =>
                 {
                     if (ctx.PawnId <= 0 || _rpgDisabled) return null;
@@ -154,7 +182,10 @@ namespace RimMind.Bridge.RimChat.Bridge
                         if (pawn == null) return null;
                         return BuildRpgContext(pawn);
                     }, null, ct: ct).ConfigureAwait(false);
-                }, ModId, stalenessTicks: 3000)); // RimChat state changes are external (no bus event): staleness only
+                }, OwnerModId, stalenessTicks: 3000)); // RimChat state changes are external (no bus event): staleness only
+
+            foreach (var kvp in RpgRelevanceWeights)
+                RimMindAPI.Context.RelevanceTable.Register(kvp.Key, RpgHistoryKey, kvp.Value);
         }
 
         internal static Pawn? TryFindPawnById(int pawnId)
@@ -172,46 +203,57 @@ namespace RimMind.Bridge.RimChat.Bridge
                 var manager = RimChatApiShim.TryGetManagerInstance(RimChatApiShim.RpgArchiveManagerType);
                 if (manager == null) return null;
 
-                var cache = RimChatApiShim.GetInstanceFieldValue(manager, "_archiveCache",
-                    BindingFlags.NonPublic | BindingFlags.Instance) as IDictionary;
+                var cache = RimChatReflectionContract.ReadRpgArchiveCache(manager, out bool cacheMismatch);
+                if (cacheMismatch)
+                {
+                    _rpgDisabled = true;
+                    return null;
+                }
                 if (cache == null) return null;
 
                 object? archive = null;
+                RimChatReflectionContract.RpgArchiveBinding? matchedArchiveBinding = null;
                 foreach (DictionaryEntry entry in cache)
                 {
                     var archiveCandidate = entry.Value;
                     if (archiveCandidate == null) continue;
 
-                    var pawnLoadIdField = RimChatApiShim.GetCachedField(archiveCandidate.GetType(), "PawnLoadId",
-                        BindingFlags.Public | BindingFlags.Instance);
-                    if (pawnLoadIdField == null)
+                    var archiveBinding = RimChatReflectionContract.GetRpgArchiveBinding(archiveCandidate.GetType());
+                    if (!archiveBinding.HasPawnLoadId)
                     {
+                        RimChatReflectionContract.WarnContractMismatch(
+                            "contract:rpg_archive_pawn_id",
+                            archiveCandidate.GetType(),
+                            "'PawnLoadId'");
                         _rpgDisabled = true;
                         return null;
                     }
 
-                    var archivePawnIdValue = pawnLoadIdField.GetValue(archiveCandidate);
+                    var archivePawnIdValue = archiveBinding.ReadPawnLoadId(archiveCandidate);
                     if (archivePawnIdValue == null) continue;
 
                     int archivePawnId = Convert.ToInt32(archivePawnIdValue);
                     if (archivePawnId == pawn.thingIDNumber)
                     {
                         archive = archiveCandidate;
+                        matchedArchiveBinding = archiveBinding;
                         break;
                     }
                 }
 
-                if (archive == null) return null;
+                if (archive == null || matchedArchiveBinding == null) return null;
 
-                var sessionsField = RimChatApiShim.GetCachedField(archive.GetType(), "Sessions",
-                    BindingFlags.Public | BindingFlags.Instance);
-                if (sessionsField == null)
+                if (!matchedArchiveBinding.HasSessions)
                 {
+                    RimChatReflectionContract.WarnContractMismatch(
+                        "contract:rpg_archive_sessions",
+                        archive.GetType(),
+                        "'Sessions'");
                     _rpgDisabled = true;
                     return null;
                 }
 
-                var sessions = sessionsField.GetValue(archive) as IList;
+                var sessions = matchedArchiveBinding.ReadSessions(archive);
                 if (sessions == null || sessions.Count == 0) return null;
 
                 var sb = new StringBuilder();
@@ -223,15 +265,18 @@ namespace RimMind.Bridge.RimChat.Bridge
 
                     var session = sessions[si];
                     if (session == null) continue;
-                    var turnsField = RimChatApiShim.GetCachedField(session.GetType(), "Turns",
-                        BindingFlags.Public | BindingFlags.Instance);
-                    if (turnsField == null)
+                    var sessionBinding = RimChatReflectionContract.GetRpgSessionBinding(session.GetType());
+                    if (!sessionBinding.IsValid)
                     {
+                        RimChatReflectionContract.WarnContractMismatch(
+                            "contract:rpg_session_turns",
+                            session.GetType(),
+                            "'Turns'");
                         _rpgDisabled = true;
                         return null;
                     }
 
-                    var turns = turnsField.GetValue(session) as IList;
+                    var turns = sessionBinding.ReadTurns(session);
                     if (turns == null || turns.Count == 0) continue;
 
                     int turnCount = 0;
@@ -242,26 +287,20 @@ namespace RimMind.Bridge.RimChat.Bridge
                         var turn = turns[ti];
                         if (turn == null) continue;
 
-                        var turnType = turn.GetType();
-                        var isPlayerField = RimChatApiShim.GetCachedField(turnType, "IsPlayer",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        var speakerField = RimChatApiShim.GetCachedField(turnType, "SpeakerName",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        var textField = RimChatApiShim.GetCachedField(turnType, "Text",
-                            BindingFlags.Public | BindingFlags.Instance);
-
-                        if (textField == null)
+                        var turnBinding = RimChatReflectionContract.GetRpgTurnBinding(turn.GetType());
+                        if (!turnBinding.IsValid)
                         {
+                            RimChatReflectionContract.WarnContractMismatch(
+                                "contract:rpg_turn_text",
+                                turn.GetType(),
+                                "'Text'");
                             _rpgDisabled = true;
                             return null;
                         }
 
-                        bool isPlayer = isPlayerField?.GetValue(turn) is bool playerTurn && playerTurn;
-                        string speaker = speakerField?.GetValue(turn)?.ToString() ?? "?";
-                        string text = textField.GetValue(turn)?.ToString() ?? "";
-
+                        string text = turnBinding.ReadText(turn);
                         if (string.IsNullOrEmpty(text)) continue;
-                        string label = isPlayer ? "Player" : speaker;
+                        string label = turnBinding.ReadIsPlayer(turn) ? "Player" : turnBinding.ReadSpeaker(turn);
                         sb.AppendLine($"- [{label}] {Truncate(text, 120)}");
                         turnCount++;
                     }
@@ -287,8 +326,12 @@ namespace RimMind.Bridge.RimChat.Bridge
             if (!IsRegistered) return;
             _diplomacyDisabled = false;
             _rpgDisabled = false;
-            RimMindAPI.Context.ContextKeys.Unregister("rimchat_diplomacy");
-            RimMindAPI.Context.ContextKeys.Unregister("rimchat_rpg_history");
+            RimMindAPI.Context.ContextKeys.Unregister(DiplomacyHistoryKey);
+            RimMindAPI.Context.ContextKeys.Unregister(RpgHistoryKey);
+            foreach (var scenarioId in DiplomacyRelevanceWeights.Keys)
+                RimMindAPI.Context.RelevanceTable.Unregister(scenarioId, DiplomacyHistoryKey);
+            foreach (var scenarioId in RpgRelevanceWeights.Keys)
+                RimMindAPI.Context.RelevanceTable.Unregister(scenarioId, RpgHistoryKey);
             IsRegistered = false;
         }
 
