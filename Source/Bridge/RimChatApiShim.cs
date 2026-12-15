@@ -18,6 +18,7 @@ namespace RimMind.Bridge.RimChat.Bridge
             Type? rpgArchiveManagerType)
         {
             Accessor.ResetForTesting();
+            RimChatReflectionContract.ClearCaches();
             Accessor.SetCachedType(DiplomacyManagerTypeName, diplomacyManagerType);
             Accessor.SetCachedType(RpgArchiveManagerTypeName, rpgArchiveManagerType);
         }

@@ -1,75 +1,32 @@
 # AGENTS.md — RimMind-Bridge-RimChat
 
-RimMind 与 RimChat 的对话/动作门控、上下文拉取桥。仅编译依赖 Core；
-对 RimChat 的访问经过反射，不直接依赖其他 RimMind 子模组。
+Shared build, boundary, and verification rules live in `../AGENTS.md`.
 
-## 阅读路径
+## Module Role & Architecture
 
-| 任务 | 入口与实际所有者 |
-|---|---|
-| 加载、设置和扩展注册 | `Source/RimMindBridgeRimChatMod.cs` → `Source/Bridge/RimChatBridgeCoordinator.cs` → `Extensions/` |
-| 对话、玩家菜单互斥 | `Source/Bridge/DialogueGate.cs` |
-| 动作分类、叙事者事件门控 | `Source/Bridge/ActionGate.cs` |
-| 当前游戏事件冷却 | `Source/Cooldown/SharedIncidentCooldown.cs` → `GameComponent_BridgeRimChat.cs` |
-| RimChat 历史 → Core Context | `Source/Bridge/ContextPullBridge.cs`（`RimMindAPI.MainThreadSnapshot.GetAsync` 主线程快照 + 结构失败自动停用） → `RimChatApiShim.cs` |
-| RimChat 启用检测 | `Source/Detection/RimChatDetector.cs`（6000-tick TTL 缓存 + 真实 manager 类型探测 + 跨存档/回退 tick 自动刷新 + `InvalidateCache`） |
-| 设置值与存档 | `Source/Settings/BridgeRimChatSettings.cs` |
+Zero-compile-dependency bridge between RimMind and third-party RimChat: dialogue/action/storyteller gating, shared incident cooldown, and one-way context pull via reflection.
 
-## 门控规则
+- **Entry**: `Source/RimMindBridgeRimChatMod.cs` (`RimMindSubmodBase<BridgeRimChatSettings>`, `RimChatBridgeCoordinator.OwnerModId = "RimMindBridgeRimChat"`). Zero `[HarmonyPatch]` classes.
+- **Coordinator**: `Source/Bridge/RimChatBridgeCoordinator.cs` delegates symmetric Register/Unregister of skip gates, incident listener, and context pull to `RimMindAPI.Bridges.CreateCoordinator`.
+- **Gating**:
+  - `Source/Bridge/DialogueGate.cs`: Chitchat, Auto, and PlayerInput/FloatMenu gating reading `BridgeRimChatSettings` cohesive policy properties (`ShouldGatePlayerDialogue`, `ShouldGateChitchat`, `ShouldGateAutoDialogue`).
+  - `Source/Bridge/ActionGate.cs`: Diplomacy, Social/Romance, Recruitment, and Storyteller incident gating (`ToolManifest` + explicit fallback), reading `ShouldGate*Actions` / `ShouldGateStorytellerIncidents`.
+  - `Source/Cooldown/SharedIncidentCooldown.cs` + `GameComponent_BridgeRimChat.cs`: per-game save-persisted cooldown (`RimMind_BridgeRimChat_LastIncidentTick`, default 60,000 ticks); never shared across saves.
+- **Context Pull (RimChat -> RimMind)**:
+  - `Source/Bridge/ContextPullBridge.cs`: registers `rimchat_diplomacy` (`L2_Environment`, staleness 1500) and `rimchat_rpg_history` (`L4_History`, staleness 3000) via `RimMindAPI.MainThreadSnapshot.GetAsync`, with explicit scenario relevance weights (`rimchat_diplomacy`: `AdvisorDecision=0.75`, `CrisisDialogue/Storyteller=0.70`, `Personality=0.15`, `Memory=0.10`; `rimchat_rpg_history`: `Dialogue=0.85`, `CrisisDialogue=0.80`, `Memory=0.10`, `Storyteller=0.05`) cleaned up on `Unregister()`.
+  - `Source/Bridge/RimChatReflectionContract.cs` + `RimChatApiShim.cs`: centralized, field-or-property reflection contract binders cached once per runtime type; logs once and disables only the failing pull path on schema mismatch.
+- **Settings**: `Source/Settings/BridgeRimChatSettings.cs` + `.State.cs` preserve all 15 backward-compatible Scribe keys while collapsing redundant UI switches through `ShouldGate*` / `SetPlayerDialogueGated`.
 
-- Chitchat、Auto、PlayerInput 独立开关；玩家菜单与 PlayerInput 共用条件。
-- 玩家输入：`enablePlayerInputGate && skipPlayerDialogue && !forceRimMindPlayerDialogue`。
-- 动作：`enableActionGate` 关闭或 `forceRimMindActions` 开启时不阻止。
-- 外交分类：`adjust_faction`、`trigger_incident`；社交分类：
-  `romance_attempt`、`romance_breakup`；招募分类：`recruit_agree`。
-- Storyteller 事件是独立门控：`enableActionGate && skipTriggerIncident` 后检查共享冷却；
-  不受 `forceRimMindActions` 影响。
-- RimChat 未激活时不阻止上述行为。
+## Invariants
 
-## 状态与兼容边界
+- Never add compile-time references to RimChat or sibling RimMind submodules.
+- All extensions and context providers use `RimChatBridgeCoordinator.OwnerModId` (`"RimMindBridgeRimChat"`).
+- Per-game cooldown state must live in `GameComponent_BridgeRimChat`, never in `ModSettings` or static fields.
+- Pawn lookups use `RimMindPawnLookup.FindPawnByNumber` + `IsActiveSpawnedColonist`; never scan `WorldPawns.AllPawnsAlive`.
 
-- ModSettings 只保存用户设置；新增设置需同步字段、ExposeData、ApplyDefaults、UI、翻译。
-- 上次事件 tick 是 `GameComponent_BridgeRimChat` 的实例字段。
-  `SharedIncidentCooldown` 只定位 `Current.Game` 的组件，不持有跨游戏状态。
-- 存档键保留 `RimMind_BridgeRimChat_LastIncidentTick`；组件由 Verse 发现 `(Game game)` 构造。
-- 新游戏不继承旧游戏冷却；无游戏时冷却不生效。新增 per-game 状态必须由游戏组件拥有。
-- `RimChatDetector.IsRimChatActive` 采用 6000-tick TTL 缓存（`CacheIntervalTicks = 6000`），当游戏 tick 回退（读档/新局 `now < _cacheTick`）或超过 6000 tick 时重新探测 `ModsConfig.IsActive("yancy.rimchat")`，并探测真实 manager 类型（`GameComponent_DiplomacyManager` / `RpgNpcDialogueArchiveManager`），支持 `InvalidateCache()` 强制失效。
-- 对 RimChat 的反射统一走 `RimChatApiShim`（委托 Core `ReflectionAccessor` 缓存类型/字段/方法与 `WarnOnce` 去重告警）；manager 获取统一复用 `TryGetManagerInstance`（委托 `Accessor.TryGetSingletonInstance`，同时兼容静态属性与静态字段 `Instance`）；`dialogueSessions` 使用 `Public | NonPublic | Instance` 读取。
-- 所有扩展和 Context Provider 的 owner 为 `RimMindBridgeRimChat`，不要混用带点号名称。
-- 设置变化由已注册委托实时读取，不重复注册 SkipCheck。
+## Verification
 
-## Context Provider
-
-通过 `RimMindAPI.Context.ContextKeys.Register(new ContextProviderDef(...))` 注册：
-
-| Key | 来源 | 开关 |
-|---|---|---|
-| `rimchat_diplomacy` | 外交会话，world-level | `pullDiplomacyHistory` |
-| `rimchat_rpg_history` | Pawn RPG 历史 | `pullRpgHistory` |
-
-- **主线程快照与结构熔断**：`rimchat_diplomacy` 与 `rimchat_rpg_history` 均通过 `RimMindAPI.MainThreadSnapshot.GetAsync` 将 `RimChatDetector.IsRimChatActive` 与 Verse/RimChat 状态读取封送到主线程执行，后台线程绝不直接访问 Verse 或 RimChat 集合；反射读取统一复用 `RimChatApiShim.GetCachedField`，一旦发现必需字段缺失，由 `RimChatApiShim` 触发单次告警（warn-once）并将 `volatile` 标志 `_diplomacyDisabled` / `_rpgDisabled` 置位停用对应拉取（`Register()` / `Unregister()` 时重置）。
-- **Pawn 存活校验**：Pawn 解析复用 `TryFindPawnById`（委托 `RimMindPawnLookup.FindPawnByNumber` + `RimMindPawnLookup.IsActiveSpawnedColonist`），禁止无界扫描 `WorldPawns.AllPawnsAlive`。
-- Context、门控与事件通知均经过 Core 公共边界。
-
-## 验证
-
-从仓库根目录运行：
-
-```powershell
-dotnet test RimMind-Bridge-RimChat/Tests/RimMindBridgeRimChat.Tests.csproj -c Release
-dotnet build RimMind-Bridge-RimChat/Source/RimMindBridgeRimChat.csproj -c Release -p:GameVersion=1.6
-dotnet build RimMind-Bridge-RimChat/Source/RimMindBridgeRimChat.csproj -c Release -p:GameVersion=1.7
+```bash
+dotnet test RimMind-Bridge-RimChat/Tests/RimMindBridgeRimChat.Tests.csproj -c Release -m:2 /p:BuildInParallel=false
+dotnet build RimMind-Bridge-RimChat/Source/RimMindBridgeRimChat.csproj -c Release -m:2 /p:BuildInParallel=false
 ```
-
-- `Tests/Contracts/RimChatGateContracts.cs`：门控、冷却边界、新游戏隔离和存档恢复。
-- `Tests/Contracts/RimChatContextApiContracts.cs`：Context 与反射边界。
-- `Tests/Contracts/RimChatCompatibilityContracts.cs`：设置和扩展兼容。
-- `Tests/RimChatStubs.cs`：仅替代 Verse/RimChat 等外部边界。
-
-每 mod 全部项目累计少于 1000 个发现用例，每个参数化数据行计数。
-游戏 E2E 资源阻塞时不运行、不宣称通过。
-
-## 先询问
-
-修改动作分类、冷却默认值（60000）、RimChat 类型名、新增 ContextPush
-或新持久化字段前先确认。禁止对 RimChat 添加编译期引用。

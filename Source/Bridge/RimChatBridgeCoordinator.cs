@@ -13,6 +13,8 @@ namespace RimMind.Bridge.RimChat.Bridge
     /// </summary>
     public static class RimChatBridgeCoordinator
     {
+        public const string OwnerModId = "RimMindBridgeRimChat";
+
         private static ContextPullBridge? _contextPull;
         private static List<IBridgeModule>? _modules;
         private static List<ISkipCheck>? _gates;
@@ -78,7 +80,7 @@ namespace RimMind.Bridge.RimChat.Bridge
             private readonly RimChatIncidentExecutedListener _listener = new RimChatIncidentExecutedListener();
 
             public string Id => "incident_listener";
-            public string OwnerModId => "RimMindBridgeRimChat";
+            public string OwnerModId => RimChatBridgeCoordinator.OwnerModId;
             public bool IsRegistered { get; private set; }
 
             public void Register()

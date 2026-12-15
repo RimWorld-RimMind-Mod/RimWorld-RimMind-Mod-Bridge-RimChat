@@ -19,16 +19,13 @@ namespace RimMind.Bridge.RimChat.Bridge
             if (!RimChatDetector.IsRimChatActive) return false;
 
             var settings = BridgeRimChatSettings.Get();
-            if (!settings.enableActionGate) return false;
-            if (settings.forceRimMindActions) return false;
-
-            if (settings.skipDiplomacyActions && IsDiplomacyAction(intentId))
+            if (settings.ShouldGateDiplomacyActions && IsDiplomacyAction(intentId))
                 return true;
 
-            if (settings.skipSocialActions && IsSocialAction(intentId))
+            if (settings.ShouldGateSocialActions && IsSocialAction(intentId))
                 return true;
 
-            if (settings.skipRecruitAgree && IsRecruitAction(intentId))
+            if (settings.ShouldGateRecruitActions && IsRecruitAction(intentId))
                 return true;
 
             return false;
@@ -129,8 +126,7 @@ namespace RimMind.Bridge.RimChat.Bridge
             if (!RimChatDetector.IsRimChatActive) return false;
 
             var settings = BridgeRimChatSettings.Get();
-            if (!settings.enableActionGate) return false;
-            if (!settings.skipTriggerIncident) return false;
+            if (!settings.ShouldGateStorytellerIncidents) return false;
 
             return SharedIncidentCooldown.IsOnCooldown(settings.incidentCooldownTicks);
         }

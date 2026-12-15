@@ -9,19 +9,10 @@ namespace RimMind.Bridge.RimChat
 {
     public class RimMindBridgeRimChatMod : RimMindSubmodBase<BridgeRimChatSettings>
     {
-        public static new BridgeRimChatSettings Settings = null!;
-
         public RimMindBridgeRimChatMod(ModContentPack content) : base(content)
         {
-            Settings = base.Settings;
-
             RimMindAPI.Ext.Get<ISettingsTab>().Register(new RimChatSettingsTab());
             RimChatBridgeCoordinator.Register();
-        }
-
-        public override void DoSettingsWindowContents(UnityEngine.Rect rect)
-        {
-            BridgeRimChatSettings.DrawSettingsContent(rect);
         }
     }
 }
