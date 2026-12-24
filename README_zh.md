@@ -8,7 +8,7 @@
 <p>
   <a href="https://rimworldgame.com/"><img src="https://img.shields.io/badge/RimWorld-1.6%20%7C%201.7-brightgreen.svg" alt="RimWorld 1.6 | 1.7"></a>
   <a href="https://github.com/RimWorld-RimMind-Mod/RimWorld-RimMind-Mod-Core"><img src="https://img.shields.io/badge/核心依赖-RimMind--Core-blue.svg" alt="依赖: RimMind-Core"></a>
-  <a href="#"><img src="https://img.shields.io/badge/单元测试-通过-success.svg" alt="单元测试"></a>
+  <a href="https://github.com/RimWorld-RimMind-Mod/RimWorld-RimMind-Mod-Bridge-RimChat/actions/workflows/test.yml"><img src="https://github.com/RimWorld-RimMind-Mod/RimWorld-RimMind-Mod-Bridge-RimChat/actions/workflows/test.yml/badge.svg" alt="单元测试"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-yellow.svg" alt="License: MIT"></a>
 </p>
 
@@ -64,12 +64,12 @@ flowchart TD
 
 ## 🧪 开发者测试指南
 
-从工作区根目录运行单元测试与双版本构建：
+从仓库根目录运行单元测试与双版本构建：
 
 ```powershell
-dotnet test RimMind-Bridge-RimChat/Tests/RimMindBridgeRimChat.Tests.csproj -c Release
-dotnet build RimMind-Bridge-RimChat/Source/RimMindBridgeRimChat.csproj -c Release -p:GameVersion=1.6
-dotnet build RimMind-Bridge-RimChat/Source/RimMindBridgeRimChat.csproj -c Release -p:GameVersion=1.7
+dotnet test Tests/RimMindBridgeRimChat.Tests.csproj -c Release
+dotnet build Source/RimMindBridgeRimChat.csproj -c Release -p:GameVersion=1.6
+dotnet build Source/RimMindBridgeRimChat.csproj -c Release -p:GameVersion=1.7
 ```
 
 ---

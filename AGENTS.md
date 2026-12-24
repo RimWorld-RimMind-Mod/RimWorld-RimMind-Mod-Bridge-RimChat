@@ -1,6 +1,6 @@
 # AGENTS.md — RimMind-Bridge-RimChat
 
-Shared build, boundary, and verification rules live in `../AGENTS.md`.
+**Superproject & Ledger Check**: Directory-based rule loaders stop at `.git`. Before cross-repo integration, shared-boundary changes, or release work, run `git rev-parse --show-superproject-working-tree` to locate the umbrella workspace and read its `AGENTS.md` and `docs/README.md` (decision & doc ledger). In a standalone clone (empty output), treat this `AGENTS.md`, `README.md`, and `Tests/README.md` as self-contained (building requires a sibling `../RimMind-Core` checkout).
 
 ## Module Role & Architecture
 
@@ -27,6 +27,6 @@ Zero-compile-dependency bridge between RimMind and third-party RimChat: dialogue
 ## Verification
 
 ```bash
-dotnet test RimMind-Bridge-RimChat/Tests/RimMindBridgeRimChat.Tests.csproj -c Release -m:2 /p:BuildInParallel=false
-dotnet build RimMind-Bridge-RimChat/Source/RimMindBridgeRimChat.csproj -c Release -m:2 /p:BuildInParallel=false
+dotnet test Tests/RimMindBridgeRimChat.Tests.csproj -c Release -m:2 /p:BuildInParallel=false
+dotnet build Source/RimMindBridgeRimChat.csproj -c Release -m:2 /p:BuildInParallel=false
 ```
